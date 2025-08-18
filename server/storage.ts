@@ -326,6 +326,101 @@ export class DatabaseStorage implements IStorage {
     return !!result;
   }
 
+  // License activation by key and domain
+  async activateLicense(licenseKey: string, domain: string, ipAddress?: string) {
+    const [license] = await db.select().from(licenses).where(eq(licenses.licenseKey, licenseKey));
+    
+    if (!license) {
+      return { success: false, message: "Invalid license key" };
+    }
+    
+    if (!license.isActive || license.isRevoked) {
+      return { success: false, message: "License is not active" };
+    }
+    
+    // Check activation limit
+    if (license.maxActivations) {
+      const activeActivations = await db.select()
+        .from(licenseActivations)
+        .where(and(
+          eq(licenseActivations.licenseId, license.id),
+          eq(licenseActivations.isActive, true)
+        ));
+      
+      if (activeActivations.length >= license.maxActivations) {
+        const existingActivation = activeActivations.find(a => a.domain === domain);
+        if (!existingActivation) {
+          return { success: false, message: "Maximum activations reached" };
+        }
+      }
+    }
+    
+    // Check if already activated for this domain
+    const [existing] = await db.select()
+      .from(licenseActivations)
+      .where(and(
+        eq(licenseActivations.licenseId, license.id),
+        eq(licenseActivations.domain, domain)
+      ));
+    
+    if (existing && existing.isActive) {
+      return { success: true, message: "License already activated for this domain" };
+    }
+    
+    // Create or reactivate
+    if (existing) {
+      await db.update(licenseActivations)
+        .set({ isActive: true, deactivatedAt: null })
+        .where(eq(licenseActivations.id, existing.id));
+    } else {
+      await db.insert(licenseActivations).values({
+        licenseId: license.id,
+        domain,
+        ipAddress,
+        isActive: true
+      });
+    }
+    
+    // Update license activation count
+    await db.update(licenses)
+      .set({ 
+        activationCount: (license.activationCount || 0) + 1,
+        updatedAt: new Date()
+      })
+      .where(eq(licenses.id, license.id));
+    
+    return { success: true, message: "License activated successfully" };
+  }
+
+  async deactivateLicense(licenseKey: string, domain: string) {
+    const [license] = await db.select().from(licenses).where(eq(licenses.licenseKey, licenseKey));
+    
+    if (!license) {
+      return { success: false, message: "Invalid license key" };
+    }
+    
+    const [activation] = await db.select()
+      .from(licenseActivations)
+      .where(and(
+        eq(licenseActivations.licenseId, license.id),
+        eq(licenseActivations.domain, domain),
+        eq(licenseActivations.isActive, true)
+      ));
+    
+    if (!activation) {
+      return { success: false, message: "No active license found for this domain" };
+    }
+    
+    await db.update(licenseActivations)
+      .set({ 
+        isActive: false, 
+        deactivatedAt: new Date() 
+      })
+      .where(eq(licenseActivations.id, activation.id));
+    
+    return { success: true, message: "License deactivated successfully" };
+  }
+
   // Blocked domain operations
   async getAllBlockedDomains(): Promise<BlockedDomain[]> {
     return await db.select().from(blockedDomains).orderBy(desc(blockedDomains.blockedAt));
@@ -398,7 +493,17 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Dashboard stats
-  async getDashboardStats() {
+  async getDashboardStats(): Promise<{
+    activeLicenses: number;
+    totalRevenue: number;
+    blockedDomains: number;
+    recentActivations: number;
+    topProducts: Array<{
+      id: string;
+      name: string;
+      licenseCount: number;
+    }>;
+  }> {
     const now = new Date();
     const thirtyDaysFromNow = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 

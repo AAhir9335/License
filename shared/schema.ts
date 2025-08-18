@@ -42,10 +42,16 @@ export const products = pgTable("products", {
   name: varchar("name").notNull(),
   description: text("description"),
   version: varchar("version").notNull().default("1.0.0"),
-  platform: varchar("platform").notNull(), // wordpress, php, net, android, etc
+  platform: varchar("platform").notNull(), // wordpress, php, net, android, joomla, cms, java, etc
   iconClass: varchar("icon_class").default("fas fa-box"),
+  menuIcon: varchar("menu_icon"),
   price: decimal("price", { precision: 10, scale: 2 }),
+  filePath: varchar("file_path"), // Path to the product file for download
+  downloadCount: integer("download_count").default(0),
   isActive: boolean("is_active").default(true),
+  hasLicenseScript: boolean("has_license_script").default(false),
+  licenseScriptGenerated: boolean("license_script_generated").default(false),
+  changelog: text("changelog"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -55,7 +61,10 @@ export const licenseTypes = pgTable("license_types", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: varchar("name").notNull(),
   maxDomains: integer("max_domains"), // null for unlimited
+  verificationThreshold: integer("verification_threshold"), // require verification after X domains
   duration: integer("duration"), // in days, null for lifetime
+  supportDuration: integer("support_duration"), // support in days, null for unlimited, 0 for no support
+  renewalEnabled: boolean("renewal_enabled").default(false),
   price: decimal("price", { precision: 10, scale: 2 }),
   createdAt: timestamp("created_at").defaultNow(),
 });
@@ -69,10 +78,17 @@ export const licenses = pgTable("licenses", {
   customerEmail: varchar("customer_email").notNull(),
   customerName: varchar("customer_name"),
   isActive: boolean("is_active").default(true),
+  isRevoked: boolean("is_revoked").default(false),
+  revokedReason: text("revoked_reason"),
   expiresAt: timestamp("expires_at"),
+  supportExpiresAt: timestamp("support_expires_at"),
   activationCount: integer("activation_count").default(0),
   maxActivations: integer("max_activations"),
+  failedAttempts: integer("failed_attempts").default(0),
+  autoBlocked: boolean("auto_blocked").default(false),
   renewalUrl: varchar("renewal_url"),
+  lastActivity: timestamp("last_activity"),
+  notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -168,6 +184,78 @@ export const productMappings = pgTable("product_mappings", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+// Product updates table
+export const productUpdates = pgTable("product_updates", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  productId: varchar("product_id").notNull().references(() => products.id),
+  version: varchar("version").notNull(),
+  changelog: text("changelog").notNull(),
+  filePath: varchar("file_path"),
+  isRequired: boolean("is_required").default(false),
+  releaseDate: timestamp("release_date").defaultNow(),
+  downloadCount: integer("download_count").default(0),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// License verification logs
+export const licenseVerificationLogs = pgTable("license_verification_logs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  licenseId: varchar("license_id").notNull().references(() => licenses.id),
+  domain: varchar("domain").notNull(),
+  ipAddress: varchar("ip_address"),
+  userAgent: text("user_agent"),
+  action: varchar("action").notNull(), // verify, activate, deactivate, failed_attempt
+  success: boolean("success").notNull(),
+  errorMessage: text("error_message"),
+  requestData: jsonb("request_data"),
+  responseData: jsonb("response_data"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// License scripts table (generated scripts for products)
+export const licenseScripts = pgTable("license_scripts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  productId: varchar("product_id").notNull().references(() => products.id),
+  platform: varchar("platform").notNull(),
+  scriptContent: text("script_content").notNull(),
+  integrationCode: text("integration_code"), // Code to integrate into the product
+  apiEndpoints: jsonb("api_endpoints"), // Generated API endpoints for verification
+  encryptionKey: varchar("encryption_key").notNull(),
+  version: varchar("version").default("1.0.0"),
+  isActive: boolean("is_active").default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Automatic banning rules
+export const autobanRules = pgTable("autoban_rules", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name").notNull(),
+  triggerType: varchar("trigger_type").notNull(), // failed_attempts, suspicious_activity, etc
+  threshold: integer("threshold").notNull(), // number of attempts before ban
+  timeWindow: integer("time_window"), // time window in minutes
+  banDuration: integer("ban_duration"), // ban duration in minutes, null for permanent
+  isActive: boolean("is_active").default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// Export data requests
+export const exportRequests = pgTable("export_requests", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  exportType: varchar("export_type").notNull(), // licenses, products, customers, logs
+  format: varchar("format").notNull().default("csv"), // csv, json, xlsx
+  filters: jsonb("filters"), // export filters
+  status: varchar("status").notNull().default("pending"), // pending, processing, completed, failed
+  filePath: varchar("file_path"), // path to the exported file
+  fileSize: integer("file_size"), // file size in bytes
+  recordCount: integer("record_count"), // number of records exported
+  errorMessage: text("error_message"),
+  expiresAt: timestamp("expires_at"), // when the download link expires
+  createdAt: timestamp("created_at").defaultNow(),
+  completedAt: timestamp("completed_at"),
+});
+
 // Relations
 export const productsRelations = relations(products, ({ many }) => ({
   licenses: many(licenses),
@@ -220,6 +308,34 @@ export const productMappingsRelations = relations(productMappings, ({ one }) => 
   licenseType: one(licenseTypes, {
     fields: [productMappings.licenseTypeId],
     references: [licenseTypes.id],
+  }),
+}));
+
+export const productUpdatesRelations = relations(productUpdates, ({ one }) => ({
+  product: one(products, {
+    fields: [productUpdates.productId],
+    references: [products.id],
+  }),
+}));
+
+export const licenseVerificationLogsRelations = relations(licenseVerificationLogs, ({ one }) => ({
+  license: one(licenses, {
+    fields: [licenseVerificationLogs.licenseId],
+    references: [licenses.id],
+  }),
+}));
+
+export const licenseScriptsRelations = relations(licenseScripts, ({ one }) => ({
+  product: one(products, {
+    fields: [licenseScripts.productId],
+    references: [products.id],
+  }),
+}));
+
+export const exportRequestsRelations = relations(exportRequests, ({ one }) => ({
+  user: one(users, {
+    fields: [exportRequests.userId],
+    references: [users.id],
   }),
 }));
 
@@ -285,6 +401,32 @@ export const insertProductMappingSchema = createInsertSchema(productMappings).om
   createdAt: true,
 });
 
+export const insertProductUpdateSchema = createInsertSchema(productUpdates).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertLicenseVerificationLogSchema = createInsertSchema(licenseVerificationLogs).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertLicenseScriptSchema = createInsertSchema(licenseScripts).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertAutobanRuleSchema = createInsertSchema(autobanRules).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertExportRequestSchema = createInsertSchema(exportRequests).omit({
+  id: true,
+  createdAt: true,
+});
+
 // Types
 export type UpsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
@@ -308,3 +450,13 @@ export type InsertEcommerceOrder = z.infer<typeof insertEcommerceOrderSchema>;
 export type EcommerceOrder = typeof ecommerceOrders.$inferSelect;
 export type InsertProductMapping = z.infer<typeof insertProductMappingSchema>;
 export type ProductMapping = typeof productMappings.$inferSelect;
+export type InsertProductUpdate = z.infer<typeof insertProductUpdateSchema>;
+export type ProductUpdate = typeof productUpdates.$inferSelect;
+export type InsertLicenseVerificationLog = z.infer<typeof insertLicenseVerificationLogSchema>;
+export type LicenseVerificationLog = typeof licenseVerificationLogs.$inferSelect;
+export type InsertLicenseScript = z.infer<typeof insertLicenseScriptSchema>;
+export type LicenseScript = typeof licenseScripts.$inferSelect;
+export type InsertAutobanRule = z.infer<typeof insertAutobanRuleSchema>;
+export type AutobanRule = typeof autobanRules.$inferSelect;
+export type InsertExportRequest = z.infer<typeof insertExportRequestSchema>;
+export type ExportRequest = typeof exportRequests.$inferSelect;

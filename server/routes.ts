@@ -3,6 +3,13 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import { ecommerceManager } from "./services/ecommerce/manager";
+import { licenseScriptService } from "./services/licenseScript";
+import { updateManagerService } from "./services/updateManager";
+import { autoBanService } from "./services/autoBan";
+import { exportService } from "./services/exportService";
+import multer from "multer";
+import { createReadStream } from "fs";
+import * as path from "path";
 import { 
   insertEcommerceIntegrationSchema,
   insertProductMappingSchema,
@@ -17,6 +24,18 @@ import {
   insertActivityLogSchema,
 } from "@shared/schema";
 import { z } from "zod";
+
+// Multer configuration for file uploads
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 100 * 1024 * 1024 // 100MB limit
+  },
+  fileFilter: (req, file, cb) => {
+    // Allow all file types for license updates and exports
+    cb(null, true);
+  }
+});
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Auth middleware
@@ -727,6 +746,367 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error creating payment intent:", error);
       res.status(500).json({ message: "Failed to create payment intent" });
+    }
+  });
+
+  // ===== LICENSE SCRIPT GENERATION ROUTES =====
+  
+  // Generate license script for a product
+  app.post('/api/license-scripts/generate', isAuthenticated, async (req, res) => {
+    try {
+      const { productId, platform } = req.body;
+      
+      if (!productId || !platform) {
+        return res.status(400).json({ message: "Product ID and platform are required" });
+      }
+      
+      const scriptContent = await licenseScriptService.generateLicenseScript(productId, platform);
+      const script = await licenseScriptService.getLicenseScript(productId, platform);
+      
+      res.json({
+        success: true,
+        script,
+        platforms: licenseScriptService.getAvailablePlatforms()
+      });
+    } catch (error: any) {
+      console.error("Error generating license script:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+  
+  // Get available platforms for script generation
+  app.get('/api/license-scripts/platforms', isAuthenticated, (req, res) => {
+    res.json(licenseScriptService.getAvailablePlatforms());
+  });
+  
+  // Get license script for a product
+  app.get('/api/license-scripts/:productId/:platform', isAuthenticated, async (req, res) => {
+    try {
+      const { productId, platform } = req.params;
+      const script = await licenseScriptService.getLicenseScript(productId, platform);
+      
+      if (!script) {
+        return res.status(404).json({ message: "License script not found" });
+      }
+      
+      res.json(script);
+    } catch (error: any) {
+      console.error("Error fetching license script:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== LICENSE VERIFICATION ROUTES (Public API) =====
+  
+  // License verification endpoint (used by generated scripts)
+  app.post('/api/license/verify', async (req, res) => {
+    try {
+      const { license_key, domain, product_id } = req.body;
+      const userAgent = req.get('User-Agent');
+      const ipAddress = req.ip;
+      
+      if (!license_key || !domain) {
+        return res.status(400).json({
+          success: false,
+          message: "License key and domain are required",
+          code: "MISSING_PARAMS"
+        });
+      }
+      
+      // Check if domain is banned
+      const banStatus = await autoBanService.isDomainBanned(domain);
+      if (banStatus.banned) {
+        return res.status(403).json({
+          success: false,
+          message: banStatus.reason || "Domain is banned",
+          code: "DOMAIN_BANNED"
+        });
+      }
+      
+      // Verify license
+      const result = await licenseScriptService.verifyLicense(license_key, domain, product_id);
+      
+      // Log verification attempt
+      if (result.license?.id) {
+        await licenseScriptService.logLicenseVerification({
+          licenseId: result.license.id,
+          domain,
+          ipAddress,
+          userAgent,
+          action: 'verify',
+          success: result.success,
+          errorMessage: result.success ? undefined : result.message,
+          requestData: req.body,
+          responseData: result
+        });
+        
+        // Check for auto-ban triggers
+        if (!result.success) {
+          await autoBanService.checkAndApplyAutoBan(domain, result.license.id, ipAddress);
+        }
+      }
+      
+      res.json(result);
+    } catch (error: any) {
+      console.error("Error verifying license:", error);
+      res.status(500).json({
+        success: false,
+        message: "Internal server error",
+        code: "SERVER_ERROR"
+      });
+    }
+  });
+
+  // ===== UPDATE MANAGEMENT ROUTES =====
+  
+  // Create product update
+  app.post('/api/updates', isAuthenticated, upload.single('updateFile'), async (req, res) => {
+    try {
+      const { productId, version, changelog, isRequired } = req.body;
+      
+      if (!productId || !version || !changelog) {
+        return res.status(400).json({ message: "Product ID, version, and changelog are required" });
+      }
+      
+      const updateData: any = {
+        productId,
+        version,
+        changelog,
+        isRequired: isRequired === 'true' || isRequired === true
+      };
+      
+      if (req.file) {
+        updateData.file = {
+          buffer: req.file.buffer,
+          originalName: req.file.originalname,
+          mimeType: req.file.mimetype
+        };
+      }
+      
+      const updateId = await updateManagerService.createUpdate(updateData);
+      const update = await updateManagerService.getLatestUpdate(productId);
+      
+      res.json({
+        success: true,
+        updateId,
+        update
+      });
+    } catch (error: any) {
+      console.error("Error creating update:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+  
+  // Get product updates
+  app.get('/api/updates/:productId', isAuthenticated, async (req, res) => {
+    try {
+      const { productId } = req.params;
+      const updates = await updateManagerService.getProductUpdates(productId);
+      res.json(updates);
+    } catch (error: any) {
+      console.error("Error fetching updates:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+  
+  // Check for updates (used by external applications)
+  app.post('/api/updates/check', async (req, res) => {
+    try {
+      const { license_key, current_version } = req.body;
+      
+      if (!license_key) {
+        return res.status(400).json({
+          success: false,
+          message: "License key is required"
+        });
+      }
+      
+      const result = await updateManagerService.checkForUpdates(license_key, current_version);
+      res.json(result);
+    } catch (error: any) {
+      console.error("Error checking for updates:", error);
+      res.status(500).json({
+        success: false,
+        message: "Error checking for updates",
+        error: error.message
+      });
+    }
+  });
+  
+  // Download update file
+  app.get('/api/updates/download/:updateId', async (req, res) => {
+    try {
+      const { updateId } = req.params;
+      const { license } = req.query;
+      
+      const downloadInfo = await updateManagerService.downloadUpdate(updateId, license as string);
+      
+      res.setHeader('Content-Disposition', `attachment; filename="${downloadInfo.fileName}"`);
+      res.setHeader('Content-Type', 'application/octet-stream');
+      
+      const stream = createReadStream(downloadInfo.filePath);
+      stream.pipe(res);
+    } catch (error: any) {
+      console.error("Error downloading update:", error);
+      res.status(404).json({ message: error.message });
+    }
+  });
+
+  // ===== AUTO-BAN MANAGEMENT ROUTES =====
+  
+  // Create auto-ban rule
+  app.post('/api/autoban/rules', isAuthenticated, async (req, res) => {
+    try {
+      const ruleId = await autoBanService.createRule(req.body);
+      res.json({
+        success: true,
+        ruleId
+      });
+    } catch (error: any) {
+      console.error("Error creating autoban rule:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+  
+  // Get auto-ban rules
+  app.get('/api/autoban/rules', isAuthenticated, async (req, res) => {
+    try {
+      const rules = await autoBanService.getRules();
+      res.json(rules);
+    } catch (error: any) {
+      console.error("Error fetching autoban rules:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+  
+  // Get banned domains
+  app.get('/api/autoban/domains', isAuthenticated, async (req, res) => {
+    try {
+      const page = parseInt(req.query.page as string) || 1;
+      const limit = parseInt(req.query.limit as string) || 50;
+      
+      const result = await autoBanService.getBannedDomains(page, limit);
+      res.json(result);
+    } catch (error: any) {
+      console.error("Error fetching banned domains:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+  
+  // Manually ban domain
+  app.post('/api/autoban/domains/ban', isAuthenticated, async (req, res) => {
+    try {
+      const { domain, reason, durationMinutes } = req.body;
+      
+      if (!domain || !reason) {
+        return res.status(400).json({ message: "Domain and reason are required" });
+      }
+      
+      await autoBanService.banDomain(domain, reason, durationMinutes);
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Error banning domain:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+  
+  // Unban domain
+  app.delete('/api/autoban/domains/:domain', isAuthenticated, async (req, res) => {
+    try {
+      const { domain } = req.params;
+      await autoBanService.unbanDomain(domain);
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Error unbanning domain:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+  
+  // Get auto-ban statistics
+  app.get('/api/autoban/stats', isAuthenticated, async (req, res) => {
+    try {
+      const days = parseInt(req.query.days as string) || 30;
+      const stats = await autoBanService.getStats(days);
+      res.json(stats);
+    } catch (error: any) {
+      console.error("Error fetching autoban stats:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== DATA EXPORT ROUTES =====
+  
+  // Create export request
+  app.post('/api/exports', isAuthenticated, async (req: any, res) => {
+    try {
+      const { exportType, format, filters } = req.body;
+      const userId = req.user.claims.sub;
+      
+      if (!exportType) {
+        return res.status(400).json({ message: "Export type is required" });
+      }
+      
+      const exportId = await exportService.createExportRequest({
+        userId,
+        exportType,
+        format,
+        filters
+      });
+      
+      res.json({
+        success: true,
+        exportId,
+        message: "Export request created. You will be notified when it's ready."
+      });
+    } catch (error: any) {
+      console.error("Error creating export:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+  
+  // Get export status
+  app.get('/api/exports/:exportId/status', isAuthenticated, async (req, res) => {
+    try {
+      const { exportId } = req.params;
+      const status = await exportService.getExportStatus(exportId);
+      res.json(status);
+    } catch (error: any) {
+      console.error("Error fetching export status:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+  
+  // Download export file
+  app.get('/api/exports/:exportId/download', isAuthenticated, async (req: any, res) => {
+    try {
+      const { exportId } = req.params;
+      const userId = req.user.claims.sub;
+      
+      const downloadInfo = await exportService.downloadExport(exportId, userId);
+      
+      res.setHeader('Content-Disposition', `attachment; filename="${downloadInfo.fileName}"`);
+      res.setHeader('Content-Type', downloadInfo.contentType);
+      
+      const stream = createReadStream(downloadInfo.filePath);
+      stream.pipe(res);
+    } catch (error: any) {
+      console.error("Error downloading export:", error);
+      res.status(404).json({ message: error.message });
+    }
+  });
+  
+  // Get user's export history
+  app.get('/api/exports', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const page = parseInt(req.query.page as string) || 1;
+      const limit = parseInt(req.query.limit as string) || 20;
+      
+      const exports = await exportService.getUserExports(userId, page, limit);
+      res.json(exports);
+    } catch (error: any) {
+      console.error("Error fetching exports:", error);
+      res.status(500).json({ message: error.message });
     }
   });
 

@@ -1,295 +1,547 @@
-import { useAuth } from "@/hooks/useAuth";
-import { useToast } from "@/hooks/use-toast";
-import { useEffect } from "react";
-import Sidebar from "@/components/layout/sidebar";
-import Topbar from "@/components/layout/topbar";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { BarChart3, TrendingUp, Download, Calendar, Users, DollarSign } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DatePickerWithRange } from "@/components/ui/date-range-picker";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { 
+  BarChart, 
+  Bar, 
+  XAxis, 
+  YAxis, 
+  CartesianGrid, 
+  Tooltip, 
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  LineChart,
+  Line,
+  Area,
+  AreaChart
+} from "recharts";
+import { 
+  TrendingUp, 
+  Users, 
+  Package, 
+  Activity, 
+  Shield, 
+  Download,
+  AlertCircle,
+  CheckCircle,
+  XCircle,
+  FileText,
+  Calendar,
+  Download as Export
+} from "lucide-react";
+import { DateRange } from "react-day-picker";
+import { addDays, format, subDays } from "date-fns";
+
+interface StatsOverview {
+  totalLicenses: number;
+  activeLicenses: number;
+  totalRevenue: number;
+  totalCustomers: number;
+  totalProducts: number;
+  bannedDomains: number;
+  failedVerifications: number;
+  successfulVerifications: number;
+}
+
+interface ChartData {
+  name: string;
+  value: number;
+  color?: string;
+}
+
+const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884D8', '#82CA9D'];
 
 export default function Reports() {
-  const { toast } = useToast();
-  const { isAuthenticated, isLoading } = useAuth();
+  const [dateRange, setDateRange] = useState<DateRange | undefined>({
+    from: subDays(new Date(), 30),
+    to: new Date(),
+  });
+  const [selectedProduct, setSelectedProduct] = useState("all");
+  const [exportFormat, setExportFormat] = useState("csv");
 
-  // Redirect to login if not authenticated
-  useEffect(() => {
-    if (!isLoading && !isAuthenticated) {
-      toast({
-        title: "Unauthorized",
-        description: "You are logged out. Logging in again...",
-        variant: "destructive",
-      });
-      setTimeout(() => {
-        window.location.href = "/api/login";
-      }, 500);
-      return;
-    }
-  }, [isAuthenticated, isLoading, toast]);
+  // Fetch overview stats
+  const { data: stats, isLoading: statsLoading } = useQuery({
+    queryKey: ["/api/reports/overview"],
+  });
 
-  if (isLoading || !isAuthenticated) {
-    return <div>Loading...</div>;
-  }
+  // Fetch products for filtering
+  const { data: products = [] } = useQuery({
+    queryKey: ["/api/products"],
+  });
+
+  // Fetch license analytics
+  const { data: licenseData = [] } = useQuery({
+    queryKey: ["/api/reports/licenses", dateRange, selectedProduct],
+  });
+
+  // Fetch auto-ban stats
+  const { data: autoBanStats } = useQuery({
+    queryKey: ["/api/autoban/stats", 30],
+  });
+
+  // Mock data for demonstration - in real app this would come from API
+  const mockLicenseStatusData = [
+    { name: 'Active', value: stats?.activeLicenses || 0, color: '#22C55E' },
+    { name: 'Expired', value: (stats?.totalLicenses || 0) - (stats?.activeLicenses || 0), color: '#EF4444' },
+    { name: 'Revoked', value: 5, color: '#F97316' },
+  ];
+
+  const mockRevenueData = [
+    { month: 'Jan', revenue: 4500, licenses: 45 },
+    { month: 'Feb', revenue: 5200, licenses: 52 },
+    { month: 'Mar', revenue: 6800, licenses: 68 },
+    { month: 'Apr', revenue: 7200, licenses: 72 },
+    { month: 'May', revenue: 8900, licenses: 89 },
+    { month: 'Jun', revenue: 9600, licenses: 96 },
+  ];
+
+  const mockTopProducts = [
+    { name: 'WordPress Plugin Pro', licenses: 125, revenue: 12500 },
+    { name: 'React Components Library', licenses: 89, revenue: 8900 },
+    { name: 'PHP Framework', licenses: 67, revenue: 6700 },
+    { name: 'Mobile App Template', licenses: 45, revenue: 4500 },
+  ];
+
+  const mockVerificationData = [
+    { date: '2024-01-01', successful: 150, failed: 12 },
+    { date: '2024-01-02', successful: 180, failed: 8 },
+    { date: '2024-01-03', successful: 165, failed: 15 },
+    { date: '2024-01-04', successful: 200, failed: 5 },
+    { date: '2024-01-05', successful: 175, failed: 10 },
+    { date: '2024-01-06', successful: 190, failed: 7 },
+    { date: '2024-01-07', successful: 210, failed: 3 },
+  ];
+
+  const handleExport = (type: string) => {
+    // This would trigger an actual export API call
+    console.log(`Exporting ${type} data as ${exportFormat}`);
+  };
 
   return (
-    <div className="flex h-screen bg-gray-50">
-      <Sidebar />
-      
-      <div className="flex-1 flex flex-col overflow-hidden">
-        <Topbar title="Reports" subtitle="Analytics and insights for your license management" />
+    <div className="p-8">
+      <div className="flex justify-between items-center mb-8">
+        <div>
+          <h1 className="text-3xl font-bold mb-2">Reports & Analytics</h1>
+          <p className="text-muted-foreground">
+            Comprehensive insights into your license management system
+          </p>
+        </div>
         
-        <main className="flex-1 overflow-y-auto p-6">
-          {/* Quick Stats */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+        <div className="flex items-center gap-4">
+          <Select value={exportFormat} onValueChange={setExportFormat}>
+            <SelectTrigger className="w-32">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="csv">CSV</SelectItem>
+              <SelectItem value="json">JSON</SelectItem>
+              <SelectItem value="xlsx">Excel</SelectItem>
+            </SelectContent>
+          </Select>
+          
+          <Button variant="outline" className="flex items-center gap-2">
+            <Export className="h-4 w-4" />
+            Export Report
+          </Button>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <Card className="mb-6">
+        <CardHeader>
+          <CardTitle>Filters</CardTitle>
+        </CardHeader>
+        <CardContent className="flex items-center gap-4">
+          <div>
+            <DatePickerWithRange
+              date={dateRange}
+              onDateChange={setDateRange}
+            />
+          </div>
+          
+          <Select value={selectedProduct} onValueChange={setSelectedProduct}>
+            <SelectTrigger className="w-64">
+              <SelectValue placeholder="All Products" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Products</SelectItem>
+              {products.map((product: any) => (
+                <SelectItem key={product.id} value={product.id}>
+                  {product.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </CardContent>
+      </Card>
+
+      {/* Overview Stats */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+        <Card>
+          <CardContent className="p-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-muted-foreground">Total Licenses</p>
+                <p className="text-2xl font-bold">{stats?.totalLicenses || 0}</p>
+              </div>
+              <Package className="h-8 w-8 text-blue-600" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="p-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-muted-foreground">Active Licenses</p>
+                <p className="text-2xl font-bold text-green-600">{stats?.activeLicenses || 0}</p>
+              </div>
+              <CheckCircle className="h-8 w-8 text-green-600" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="p-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-muted-foreground">Total Revenue</p>
+                <p className="text-2xl font-bold">${stats?.totalRevenue || 0}</p>
+              </div>
+              <TrendingUp className="h-8 w-8 text-emerald-600" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="p-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-muted-foreground">Customers</p>
+                <p className="text-2xl font-bold">{stats?.totalCustomers || 0}</p>
+              </div>
+              <Users className="h-8 w-8 text-purple-600" />
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Tabs defaultValue="overview" className="space-y-6">
+        <TabsList>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="licenses">Licenses</TabsTrigger>
+          <TabsTrigger value="revenue">Revenue</TabsTrigger>
+          <TabsTrigger value="security">Security</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* License Status Distribution */}
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">License Activations</CardTitle>
-                <BarChart3 className="h-4 w-4 text-muted-foreground" />
+              <CardHeader>
+                <CardTitle>License Status Distribution</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold">1,429</div>
-                <p className="text-xs text-muted-foreground">
-                  +12% from last month
-                </p>
+                <ResponsiveContainer width="100%" height={300}>
+                  <PieChart>
+                    <Pie
+                      data={mockLicenseStatusData}
+                      cx="50%"
+                      cy="50%"
+                      outerRadius={100}
+                      fill="#8884d8"
+                      dataKey="value"
+                      label={({ name, value }) => `${name}: ${value}`}
+                    >
+                      {mockLicenseStatusData.map((entry, index) => (
+                        <Cell key={`cell-${index}`} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip />
+                  </PieChart>
+                </ResponsiveContainer>
               </CardContent>
             </Card>
-            
+
+            {/* Top Products */}
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Monthly Revenue</CardTitle>
-                <DollarSign className="h-4 w-4 text-muted-foreground" />
+              <CardHeader>
+                <CardTitle>Top Products</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold">$8,642</div>
-                <p className="text-xs text-muted-foreground">
-                  +8% from last month
-                </p>
-              </CardContent>
-            </Card>
-            
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">New Customers</CardTitle>
-                <Users className="h-4 w-4 text-muted-foreground" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">47</div>
-                <p className="text-xs text-muted-foreground">
-                  +15% from last month
-                </p>
-              </CardContent>
-            </Card>
-            
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Conversion Rate</CardTitle>
-                <TrendingUp className="h-4 w-4 text-muted-foreground" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">3.2%</div>
-                <p className="text-xs text-muted-foreground">
-                  +0.4% from last month
-                </p>
+                <div className="space-y-4">
+                  {mockTopProducts.map((product, index) => (
+                    <div key={index} className="flex items-center justify-between">
+                      <div>
+                        <p className="font-medium">{product.name}</p>
+                        <p className="text-sm text-muted-foreground">
+                          {product.licenses} licenses
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-medium">${product.revenue}</p>
+                        <Badge variant="outline">{index + 1}</Badge>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </CardContent>
             </Card>
           </div>
+        </TabsContent>
 
-          {/* Report Categories */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-            <Card className="hover:shadow-lg transition-shadow cursor-pointer">
+        <TabsContent value="licenses">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* License Verification Trends */}
+            <Card>
               <CardHeader>
-                <div className="flex items-center space-x-2">
-                  <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
-                    <BarChart3 className="h-5 w-5 text-blue-600" />
-                  </div>
-                  <div>
-                    <CardTitle className="text-lg">License Analytics</CardTitle>
-                    <CardDescription>
-                      License usage, activations, and performance metrics
-                    </CardDescription>
-                  </div>
-                </div>
+                <CardTitle>License Verification Trends</CardTitle>
               </CardHeader>
               <CardContent>
-                <Button variant="outline" className="w-full">
-                  <Download className="mr-2 h-4 w-4" />
-                  Generate Report
-                </Button>
+                <ResponsiveContainer width="100%" height={300}>
+                  <AreaChart data={mockVerificationData}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis 
+                      dataKey="date" 
+                      tickFormatter={(date) => format(new Date(date), "MMM d")}
+                    />
+                    <YAxis />
+                    <Tooltip 
+                      labelFormatter={(date) => format(new Date(date), "MMM d, yyyy")}
+                    />
+                    <Area 
+                      type="monotone" 
+                      dataKey="successful" 
+                      stackId="1"
+                      stroke="#22C55E" 
+                      fill="#22C55E" 
+                      fillOpacity={0.6}
+                      name="Successful"
+                    />
+                    <Area 
+                      type="monotone" 
+                      dataKey="failed" 
+                      stackId="1"
+                      stroke="#EF4444" 
+                      fill="#EF4444" 
+                      fillOpacity={0.6}
+                      name="Failed"
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
               </CardContent>
             </Card>
 
-            <Card className="hover:shadow-lg transition-shadow cursor-pointer">
+            {/* License Activity Stats */}
+            <Card>
               <CardHeader>
-                <div className="flex items-center space-x-2">
-                  <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center">
-                    <DollarSign className="h-5 w-5 text-green-600" />
-                  </div>
-                  <div>
-                    <CardTitle className="text-lg">Revenue Report</CardTitle>
-                    <CardDescription>
-                      Financial overview and revenue trends
-                    </CardDescription>
-                  </div>
-                </div>
+                <CardTitle>License Activity</CardTitle>
               </CardHeader>
-              <CardContent>
-                <Button variant="outline" className="w-full">
-                  <Download className="mr-2 h-4 w-4" />
-                  Generate Report
-                </Button>
-              </CardContent>
-            </Card>
+              <CardContent className="space-y-4">
+                <div className="flex items-center justify-between p-4 border rounded-lg">
+                  <div className="flex items-center gap-3">
+                    <CheckCircle className="h-8 w-8 text-green-600" />
+                    <div>
+                      <p className="font-medium">Successful Verifications</p>
+                      <p className="text-sm text-muted-foreground">Last 7 days</p>
+                    </div>
+                  </div>
+                  <p className="text-2xl font-bold text-green-600">
+                    {stats?.successfulVerifications || 0}
+                  </p>
+                </div>
 
-            <Card className="hover:shadow-lg transition-shadow cursor-pointer">
-              <CardHeader>
-                <div className="flex items-center space-x-2">
-                  <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center">
-                    <Users className="h-5 w-5 text-purple-600" />
+                <div className="flex items-center justify-between p-4 border rounded-lg">
+                  <div className="flex items-center gap-3">
+                    <XCircle className="h-8 w-8 text-red-600" />
+                    <div>
+                      <p className="font-medium">Failed Verifications</p>
+                      <p className="text-sm text-muted-foreground">Last 7 days</p>
+                    </div>
                   </div>
-                  <div>
-                    <CardTitle className="text-lg">Customer Report</CardTitle>
-                    <CardDescription>
-                      Customer behavior and engagement metrics
-                    </CardDescription>
-                  </div>
+                  <p className="text-2xl font-bold text-red-600">
+                    {stats?.failedVerifications || 0}
+                  </p>
                 </div>
-              </CardHeader>
-              <CardContent>
-                <Button variant="outline" className="w-full">
-                  <Download className="mr-2 h-4 w-4" />
-                  Generate Report
-                </Button>
-              </CardContent>
-            </Card>
 
-            <Card className="hover:shadow-lg transition-shadow cursor-pointer">
-              <CardHeader>
-                <div className="flex items-center space-x-2">
-                  <div className="w-10 h-10 bg-orange-100 rounded-lg flex items-center justify-center">
-                    <TrendingUp className="h-5 w-5 text-orange-600" />
+                <div className="flex items-center justify-between p-4 border rounded-lg">
+                  <div className="flex items-center gap-3">
+                    <Download className="h-8 w-8 text-blue-600" />
+                    <div>
+                      <p className="font-medium">Update Downloads</p>
+                      <p className="text-sm text-muted-foreground">Last 30 days</p>
+                    </div>
                   </div>
-                  <div>
-                    <CardTitle className="text-lg">Product Performance</CardTitle>
-                    <CardDescription>
-                      Product-wise sales and license distribution
-                    </CardDescription>
-                  </div>
+                  <p className="text-2xl font-bold text-blue-600">1,234</p>
                 </div>
-              </CardHeader>
-              <CardContent>
-                <Button variant="outline" className="w-full">
-                  <Download className="mr-2 h-4 w-4" />
-                  Generate Report
-                </Button>
-              </CardContent>
-            </Card>
-
-            <Card className="hover:shadow-lg transition-shadow cursor-pointer">
-              <CardHeader>
-                <div className="flex items-center space-x-2">
-                  <div className="w-10 h-10 bg-red-100 rounded-lg flex items-center justify-center">
-                    <Calendar className="h-5 w-5 text-red-600" />
-                  </div>
-                  <div>
-                    <CardTitle className="text-lg">Renewal Report</CardTitle>
-                    <CardDescription>
-                      License renewals and expiration tracking
-                    </CardDescription>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <Button variant="outline" className="w-full">
-                  <Download className="mr-2 h-4 w-4" />
-                  Generate Report
-                </Button>
-              </CardContent>
-            </Card>
-
-            <Card className="hover:shadow-lg transition-shadow cursor-pointer">
-              <CardHeader>
-                <div className="flex items-center space-x-2">
-                  <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center">
-                    <BarChart3 className="h-5 w-5 text-gray-600" />
-                  </div>
-                  <div>
-                    <CardTitle className="text-lg">Security Report</CardTitle>
-                    <CardDescription>
-                      Blocked domains and security incidents
-                    </CardDescription>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <Button variant="outline" className="w-full">
-                  <Download className="mr-2 h-4 w-4" />
-                  Generate Report
-                </Button>
               </CardContent>
             </Card>
           </div>
+        </TabsContent>
 
-          {/* Recent Reports */}
+        <TabsContent value="revenue">
           <Card>
             <CardHeader>
-              <CardTitle>Recent Reports</CardTitle>
-              <CardDescription>
-                Download or view recently generated reports
-              </CardDescription>
+              <CardTitle>Revenue & License Growth</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="space-y-4">
-                <div className="flex items-center justify-between p-4 border rounded-lg">
-                  <div className="flex items-center space-x-3">
-                    <div className="w-8 h-8 bg-blue-100 rounded flex items-center justify-center">
-                      <BarChart3 className="h-4 w-4 text-blue-600" />
-                    </div>
-                    <div>
-                      <div className="font-medium">Monthly License Report - December 2024</div>
-                      <div className="text-sm text-gray-500">Generated 2 hours ago</div>
-                    </div>
-                  </div>
-                  <Button variant="outline" size="sm">
-                    <Download className="mr-2 h-4 w-4" />
-                    Download
-                  </Button>
-                </div>
-
-                <div className="flex items-center justify-between p-4 border rounded-lg">
-                  <div className="flex items-center space-x-3">
-                    <div className="w-8 h-8 bg-green-100 rounded flex items-center justify-center">
-                      <DollarSign className="h-4 w-4 text-green-600" />
-                    </div>
-                    <div>
-                      <div className="font-medium">Revenue Analysis Q4 2024</div>
-                      <div className="text-sm text-gray-500">Generated 1 day ago</div>
-                    </div>
-                  </div>
-                  <Button variant="outline" size="sm">
-                    <Download className="mr-2 h-4 w-4" />
-                    Download
-                  </Button>
-                </div>
-
-                <div className="flex items-center justify-between p-4 border rounded-lg">
-                  <div className="flex items-center space-x-3">
-                    <div className="w-8 h-8 bg-purple-100 rounded flex items-center justify-center">
-                      <Users className="h-4 w-4 text-purple-600" />
-                    </div>
-                    <div>
-                      <div className="font-medium">Customer Segmentation Report</div>
-                      <div className="text-sm text-gray-500">Generated 3 days ago</div>
-                    </div>
-                  </div>
-                  <Button variant="outline" size="sm">
-                    <Download className="mr-2 h-4 w-4" />
-                    Download
-                  </Button>
-                </div>
-              </div>
+              <ResponsiveContainer width="100%" height={400}>
+                <LineChart data={mockRevenueData}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="month" />
+                  <YAxis yAxisId="left" />
+                  <YAxis yAxisId="right" orientation="right" />
+                  <Tooltip />
+                  <Bar yAxisId="left" dataKey="revenue" fill="#3B82F6" name="Revenue ($)" />
+                  <Line 
+                    yAxisId="right" 
+                    type="monotone" 
+                    dataKey="licenses" 
+                    stroke="#10B981" 
+                    strokeWidth={3}
+                    name="Licenses Sold"
+                  />
+                </LineChart>
+              </ResponsiveContainer>
             </CardContent>
           </Card>
-        </main>
-      </div>
+        </TabsContent>
+
+        <TabsContent value="security">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Auto-ban Stats */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Shield className="h-5 w-5" />
+                  Auto-ban System
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="text-center">
+                  <p className="text-3xl font-bold text-red-600">
+                    {autoBanStats?.totalBannedDomains || 0}
+                  </p>
+                  <p className="text-sm text-muted-foreground">Banned Domains</p>
+                </div>
+                
+                <div className="text-center">
+                  <p className="text-2xl font-bold text-orange-600">
+                    {autoBanStats?.recentlyBannedDomains || 0}
+                  </p>
+                  <p className="text-sm text-muted-foreground">Recent Bans</p>
+                </div>
+                
+                <div className="text-center">
+                  <p className="text-2xl font-bold text-blue-600">
+                    {autoBanStats?.activeRules || 0}
+                  </p>
+                  <p className="text-sm text-muted-foreground">Active Rules</p>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Failed Attempts */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <AlertCircle className="h-5 w-5" />
+                  Security Threats
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="flex items-center justify-between p-3 bg-red-50 dark:bg-red-950/20 rounded-lg">
+                  <div>
+                    <p className="font-medium text-red-900 dark:text-red-100">
+                      Suspicious Activity
+                    </p>
+                    <p className="text-sm text-red-600 dark:text-red-300">
+                      Multiple failed attempts
+                    </p>
+                  </div>
+                  <Badge variant="destructive">High</Badge>
+                </div>
+                
+                <div className="flex items-center justify-between p-3 bg-orange-50 dark:bg-orange-950/20 rounded-lg">
+                  <div>
+                    <p className="font-medium text-orange-900 dark:text-orange-100">
+                      Invalid Keys
+                    </p>
+                    <p className="text-sm text-orange-600 dark:text-orange-300">
+                      Repeated invalid usage
+                    </p>
+                  </div>
+                  <Badge variant="secondary">Medium</Badge>
+                </div>
+                
+                <div className="flex items-center justify-between p-3 bg-yellow-50 dark:bg-yellow-950/20 rounded-lg">
+                  <div>
+                    <p className="font-medium text-yellow-900 dark:text-yellow-100">
+                      Rate Limiting
+                    </p>
+                    <p className="text-sm text-yellow-600 dark:text-yellow-300">
+                      Too many requests
+                    </p>
+                  </div>
+                  <Badge variant="outline">Low</Badge>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Quick Actions */}
+            <Card>
+              <CardHeader>
+                <CardTitle>Quick Actions</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                <Button 
+                  variant="outline" 
+                  className="w-full justify-start"
+                  onClick={() => handleExport('licenses')}
+                >
+                  <FileText className="h-4 w-4 mr-2" />
+                  Export License Data
+                </Button>
+                
+                <Button 
+                  variant="outline" 
+                  className="w-full justify-start"
+                  onClick={() => handleExport('security')}
+                >
+                  <Shield className="h-4 w-4 mr-2" />
+                  Export Security Logs
+                </Button>
+                
+                <Button 
+                  variant="outline" 
+                  className="w-full justify-start"
+                  onClick={() => handleExport('revenue')}
+                >
+                  <TrendingUp className="h-4 w-4 mr-2" />
+                  Export Revenue Report
+                </Button>
+                
+                <Button 
+                  variant="outline" 
+                  className="w-full justify-start"
+                  onClick={() => handleExport('customers')}
+                >
+                  <Users className="h-4 w-4 mr-2" />
+                  Export Customer Data
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
