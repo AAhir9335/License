@@ -2,6 +2,12 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { setupAuth, isAuthenticated } from "./replitAuth";
+import { ecommerceManager } from "./services/ecommerce/manager";
+import { 
+  insertEcommerceIntegrationSchema,
+  insertProductMappingSchema,
+  type EcommerceIntegration 
+} from "@shared/schema";
 import {
   insertProductSchema,
   insertLicenseTypeSchema,
@@ -484,6 +490,249 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.error("Error fetching activity logs:", error);
       res.status(500).json({ message: "Failed to fetch activity logs" });
     }
+  });
+
+  // E-commerce integration routes
+  app.get('/api/ecommerce/integrations', isAuthenticated, async (req, res) => {
+    try {
+      const integrations = await storage.getAllEcommerceIntegrations();
+      // Remove sensitive data before sending
+      const safeIntegrations = integrations.map(integration => ({
+        ...integration,
+        apiKey: integration.apiKey ? '***' : null,
+        apiSecret: integration.apiSecret ? '***' : null,
+        webhookSecret: integration.webhookSecret ? '***' : null,
+      }));
+      res.json(safeIntegrations);
+    } catch (error) {
+      console.error("Error fetching e-commerce integrations:", error);
+      res.status(500).json({ message: "Failed to fetch e-commerce integrations" });
+    }
+  });
+
+  app.post('/api/ecommerce/integrations', isAuthenticated, async (req, res) => {
+    try {
+      const validatedData = insertEcommerceIntegrationSchema.parse(req.body);
+      const integration = await storage.createEcommerceIntegration(validatedData);
+      
+      await storage.createActivityLog({
+        action: "ecommerce_integration_created",
+        description: `${integration.name} integration was created`,
+        entityType: "integration",
+        entityId: integration.id,
+      });
+      
+      res.status(201).json(integration);
+    } catch (error) {
+      console.error("Error creating e-commerce integration:", error);
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Invalid data", errors: error.errors });
+      }
+      res.status(500).json({ message: "Failed to create e-commerce integration" });
+    }
+  });
+
+  app.put('/api/ecommerce/integrations/:id', isAuthenticated, async (req, res) => {
+    try {
+      const validatedData = insertEcommerceIntegrationSchema.partial().parse(req.body);
+      const integration = await storage.updateEcommerceIntegration(req.params.id, validatedData);
+      
+      if (!integration) {
+        return res.status(404).json({ message: "Integration not found" });
+      }
+      
+      await storage.createActivityLog({
+        action: "ecommerce_integration_updated",
+        description: `${integration.name} integration was updated`,
+        entityType: "integration",
+        entityId: integration.id,
+      });
+      
+      res.json(integration);
+    } catch (error) {
+      console.error("Error updating e-commerce integration:", error);
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Invalid data", errors: error.errors });
+      }
+      res.status(500).json({ message: "Failed to update e-commerce integration" });
+    }
+  });
+
+  app.delete('/api/ecommerce/integrations/:id', isAuthenticated, async (req, res) => {
+    try {
+      const success = await storage.deleteEcommerceIntegration(req.params.id);
+      if (!success) {
+        return res.status(404).json({ message: "Integration not found" });
+      }
+      
+      await storage.createActivityLog({
+        action: "ecommerce_integration_deleted",
+        description: `E-commerce integration was deleted`,
+        entityType: "integration",
+        entityId: req.params.id,
+      });
+      
+      res.status(204).send();
+    } catch (error) {
+      console.error("Error deleting e-commerce integration:", error);
+      res.status(500).json({ message: "Failed to delete e-commerce integration" });
+    }
+  });
+
+  app.post('/api/ecommerce/integrations/:id/test', isAuthenticated, async (req, res) => {
+    try {
+      const integration = await storage.getEcommerceIntegration(req.params.id);
+      if (!integration) {
+        return res.status(404).json({ message: "Integration not found" });
+      }
+
+      await ecommerceManager.initialize();
+      const isConnected = await ecommerceManager.testConnection(integration.platform);
+      
+      res.json({ connected: isConnected });
+    } catch (error) {
+      console.error("Error testing e-commerce connection:", error);
+      res.status(500).json({ message: "Failed to test connection" });
+    }
+  });
+
+  app.post('/api/ecommerce/integrations/:id/sync', isAuthenticated, async (req, res) => {
+    try {
+      const integration = await storage.getEcommerceIntegration(req.params.id);
+      if (!integration) {
+        return res.status(404).json({ message: "Integration not found" });
+      }
+
+      await ecommerceManager.initialize();
+      await ecommerceManager.syncProducts(integration.platform);
+      
+      await storage.createActivityLog({
+        action: "ecommerce_products_synced",
+        description: `Products synced from ${integration.name}`,
+        entityType: "integration",
+        entityId: integration.id,
+      });
+      
+      res.json({ message: "Products synced successfully" });
+    } catch (error) {
+      console.error("Error syncing e-commerce products:", error);
+      res.status(500).json({ message: "Failed to sync products" });
+    }
+  });
+
+  // E-commerce orders routes
+  app.get('/api/ecommerce/orders', isAuthenticated, async (req, res) => {
+    try {
+      const orders = await storage.getAllEcommerceOrders();
+      res.json(orders);
+    } catch (error) {
+      console.error("Error fetching e-commerce orders:", error);
+      res.status(500).json({ message: "Failed to fetch e-commerce orders" });
+    }
+  });
+
+  // Product mappings routes
+  app.get('/api/ecommerce/product-mappings', isAuthenticated, async (req, res) => {
+    try {
+      const mappings = await storage.getAllProductMappings();
+      res.json(mappings);
+    } catch (error) {
+      console.error("Error fetching product mappings:", error);
+      res.status(500).json({ message: "Failed to fetch product mappings" });
+    }
+  });
+
+  app.post('/api/ecommerce/product-mappings', isAuthenticated, async (req, res) => {
+    try {
+      const validatedData = insertProductMappingSchema.parse(req.body);
+      const mapping = await storage.createProductMapping(validatedData);
+      
+      await storage.createActivityLog({
+        action: "product_mapping_created",
+        description: `Product mapping was created`,
+        entityType: "mapping",
+        entityId: mapping.id,
+      });
+      
+      res.status(201).json(mapping);
+    } catch (error) {
+      console.error("Error creating product mapping:", error);
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Invalid data", errors: error.errors });
+      }
+      res.status(500).json({ message: "Failed to create product mapping" });
+    }
+  });
+
+  app.delete('/api/ecommerce/product-mappings/:id', isAuthenticated, async (req, res) => {
+    try {
+      const success = await storage.deleteProductMapping(req.params.id);
+      if (!success) {
+        return res.status(404).json({ message: "Product mapping not found" });
+      }
+      
+      res.status(204).send();
+    } catch (error) {
+      console.error("Error deleting product mapping:", error);
+      res.status(500).json({ message: "Failed to delete product mapping" });
+    }
+  });
+
+  // Webhook endpoints (public routes, no authentication)
+  app.post('/api/webhooks/woocommerce', async (req, res) => {
+    try {
+      const signature = req.headers['x-wc-webhook-signature'] as string;
+      await ecommerceManager.initialize();
+      await ecommerceManager.processWebhook('woocommerce', req.body, signature);
+      res.status(200).json({ received: true });
+    } catch (error) {
+      console.error("Error processing WooCommerce webhook:", error);
+      res.status(400).json({ message: "Webhook processing failed" });
+    }
+  });
+
+  app.post('/api/webhooks/shopify', async (req, res) => {
+    try {
+      const signature = req.headers['x-shopify-hmac-sha256'] as string;
+      await ecommerceManager.initialize();
+      await ecommerceManager.processWebhook('shopify', req.body, signature);
+      res.status(200).json({ received: true });
+    } catch (error) {
+      console.error("Error processing Shopify webhook:", error);
+      res.status(400).json({ message: "Webhook processing failed" });
+    }
+  });
+
+  app.post('/api/webhooks/stripe', async (req, res) => {
+    try {
+      const signature = req.headers['stripe-signature'] as string;
+      await ecommerceManager.initialize();
+      await ecommerceManager.processWebhook('stripe', req.body, signature);
+      res.status(200).json({ received: true });
+    } catch (error) {
+      console.error("Error processing Stripe webhook:", error);
+      res.status(400).json({ message: "Webhook processing failed" });
+    }
+  });
+
+  // Stripe payment intent creation
+  app.post('/api/payment/create-intent', isAuthenticated, async (req, res) => {
+    try {
+      const { amount, currency = 'usd', productIds = [] } = req.body;
+      
+      await ecommerceManager.initialize();
+      const paymentIntent = await ecommerceManager.createStripePaymentIntent(amount, currency, productIds);
+      
+      res.json({ clientSecret: paymentIntent.client_secret });
+    } catch (error) {
+      console.error("Error creating payment intent:", error);
+      res.status(500).json({ message: "Failed to create payment intent" });
+    }
+  });
+
+  // Initialize e-commerce manager and setup default integrations
+  ecommerceManager.initialize().then(() => {
+    ecommerceManager.setupDefaultIntegrations().catch(console.error);
   });
 
   const httpServer = createServer(app);

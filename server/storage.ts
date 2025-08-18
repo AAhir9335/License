@@ -7,6 +7,9 @@ import {
   blockedDomains,
   emailTemplates,
   activityLogs,
+  ecommerceIntegrations,
+  ecommerceOrders,
+  productMappings,
   type User,
   type UpsertUser,
   type Product,
@@ -23,6 +26,12 @@ import {
   type InsertEmailTemplate,
   type ActivityLog,
   type InsertActivityLog,
+  type EcommerceIntegration,
+  type InsertEcommerceIntegration,
+  type EcommerceOrder,
+  type InsertEcommerceOrder,
+  type ProductMapping,
+  type InsertProductMapping,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, count, and, gte, lte, sql } from "drizzle-orm";
@@ -88,6 +97,29 @@ export interface IStorage {
     recentActivity: ActivityLog[];
     topProducts: (Product & { licenseCount: number; revenue: number })[];
   }>;
+
+  // E-commerce integration operations
+  getAllEcommerceIntegrations(): Promise<EcommerceIntegration[]>;
+  getEcommerceIntegration(id: string): Promise<EcommerceIntegration | undefined>;
+  getEcommerceIntegrationByPlatform(platform: string): Promise<EcommerceIntegration | undefined>;
+  createEcommerceIntegration(integration: InsertEcommerceIntegration): Promise<EcommerceIntegration>;
+  updateEcommerceIntegration(id: string, integration: Partial<InsertEcommerceIntegration>): Promise<EcommerceIntegration | undefined>;
+  deleteEcommerceIntegration(id: string): Promise<boolean>;
+
+  // E-commerce order operations
+  getAllEcommerceOrders(): Promise<(EcommerceOrder & { integration: EcommerceIntegration })[]>;
+  getEcommerceOrder(id: string): Promise<(EcommerceOrder & { integration: EcommerceIntegration }) | undefined>;
+  getEcommerceOrderByExternalId(externalOrderId: string, integrationId: string): Promise<EcommerceOrder | undefined>;
+  createEcommerceOrder(order: InsertEcommerceOrder): Promise<EcommerceOrder>;
+  updateEcommerceOrder(id: string, order: Partial<InsertEcommerceOrder>): Promise<EcommerceOrder | undefined>;
+
+  // Product mapping operations
+  getAllProductMappings(): Promise<(ProductMapping & { product: Product; integration: EcommerceIntegration })[]>;
+  getProductMapping(id: string): Promise<ProductMapping | undefined>;
+  getProductMappingByExternalId(externalProductId: string, integrationId: string): Promise<ProductMapping | undefined>;
+  createProductMapping(mapping: InsertProductMapping): Promise<ProductMapping>;
+  updateProductMapping(id: string, mapping: Partial<InsertProductMapping>): Promise<ProductMapping | undefined>;
+  deleteProductMapping(id: string): Promise<boolean>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -430,6 +462,132 @@ export class DatabaseStorage implements IStorage {
       recentActivity,
       topProducts,
     };
+  }
+
+  // E-commerce integration operations
+  async getAllEcommerceIntegrations(): Promise<EcommerceIntegration[]> {
+    return await db.select().from(ecommerceIntegrations).orderBy(desc(ecommerceIntegrations.createdAt));
+  }
+
+  async getEcommerceIntegration(id: string): Promise<EcommerceIntegration | undefined> {
+    const [integration] = await db.select().from(ecommerceIntegrations).where(eq(ecommerceIntegrations.id, id));
+    return integration;
+  }
+
+  async getEcommerceIntegrationByPlatform(platform: string): Promise<EcommerceIntegration | undefined> {
+    const [integration] = await db.select().from(ecommerceIntegrations).where(eq(ecommerceIntegrations.platform, platform));
+    return integration;
+  }
+
+  async createEcommerceIntegration(integration: InsertEcommerceIntegration): Promise<EcommerceIntegration> {
+    const [newIntegration] = await db.insert(ecommerceIntegrations).values(integration).returning();
+    return newIntegration;
+  }
+
+  async updateEcommerceIntegration(id: string, integration: Partial<InsertEcommerceIntegration>): Promise<EcommerceIntegration | undefined> {
+    const [updatedIntegration] = await db
+      .update(ecommerceIntegrations)
+      .set({ ...integration, updatedAt: new Date() })
+      .where(eq(ecommerceIntegrations.id, id))
+      .returning();
+    return updatedIntegration;
+  }
+
+  async deleteEcommerceIntegration(id: string): Promise<boolean> {
+    const result = await db.delete(ecommerceIntegrations).where(eq(ecommerceIntegrations.id, id));
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  // E-commerce order operations
+  async getAllEcommerceOrders(): Promise<(EcommerceOrder & { integration: EcommerceIntegration })[]> {
+    return await db
+      .select()
+      .from(ecommerceOrders)
+      .leftJoin(ecommerceIntegrations, eq(ecommerceOrders.integrationId, ecommerceIntegrations.id))
+      .orderBy(desc(ecommerceOrders.createdAt)) as any;
+  }
+
+  async getEcommerceOrder(id: string): Promise<(EcommerceOrder & { integration: EcommerceIntegration }) | undefined> {
+    const [order] = await db
+      .select()
+      .from(ecommerceOrders)
+      .leftJoin(ecommerceIntegrations, eq(ecommerceOrders.integrationId, ecommerceIntegrations.id))
+      .where(eq(ecommerceOrders.id, id)) as any;
+    return order;
+  }
+
+  async getEcommerceOrderByExternalId(externalOrderId: string, integrationId: string): Promise<EcommerceOrder | undefined> {
+    const [order] = await db
+      .select()
+      .from(ecommerceOrders)
+      .where(
+        and(
+          eq(ecommerceOrders.externalOrderId, externalOrderId),
+          eq(ecommerceOrders.integrationId, integrationId)
+        )
+      );
+    return order;
+  }
+
+  async createEcommerceOrder(order: InsertEcommerceOrder): Promise<EcommerceOrder> {
+    const [newOrder] = await db.insert(ecommerceOrders).values(order).returning();
+    return newOrder;
+  }
+
+  async updateEcommerceOrder(id: string, order: Partial<InsertEcommerceOrder>): Promise<EcommerceOrder | undefined> {
+    const [updatedOrder] = await db
+      .update(ecommerceOrders)
+      .set({ ...order, updatedAt: new Date() })
+      .where(eq(ecommerceOrders.id, id))
+      .returning();
+    return updatedOrder;
+  }
+
+  // Product mapping operations
+  async getAllProductMappings(): Promise<(ProductMapping & { product: Product; integration: EcommerceIntegration })[]> {
+    return await db
+      .select()
+      .from(productMappings)
+      .leftJoin(products, eq(productMappings.productId, products.id))
+      .leftJoin(ecommerceIntegrations, eq(productMappings.integrationId, ecommerceIntegrations.id))
+      .orderBy(desc(productMappings.createdAt)) as any;
+  }
+
+  async getProductMapping(id: string): Promise<ProductMapping | undefined> {
+    const [mapping] = await db.select().from(productMappings).where(eq(productMappings.id, id));
+    return mapping;
+  }
+
+  async getProductMappingByExternalId(externalProductId: string, integrationId: string): Promise<ProductMapping | undefined> {
+    const [mapping] = await db
+      .select()
+      .from(productMappings)
+      .where(
+        and(
+          eq(productMappings.externalProductId, externalProductId),
+          eq(productMappings.integrationId, integrationId)
+        )
+      );
+    return mapping;
+  }
+
+  async createProductMapping(mapping: InsertProductMapping): Promise<ProductMapping> {
+    const [newMapping] = await db.insert(productMappings).values(mapping).returning();
+    return newMapping;
+  }
+
+  async updateProductMapping(id: string, mapping: Partial<InsertProductMapping>): Promise<ProductMapping | undefined> {
+    const [updatedMapping] = await db
+      .update(productMappings)
+      .set(mapping)
+      .where(eq(productMappings.id, id))
+      .returning();
+    return updatedMapping;
+  }
+
+  async deleteProductMapping(id: string): Promise<boolean> {
+    const result = await db.delete(productMappings).where(eq(productMappings.id, id));
+    return (result.rowCount ?? 0) > 0;
   }
 }
 

@@ -120,6 +120,54 @@ export const activityLogs = pgTable("activity_logs", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+// E-commerce integrations table
+export const ecommerceIntegrations = pgTable("ecommerce_integrations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name").notNull(), // "WooCommerce", "Shopify", "Stripe"
+  platform: varchar("platform").notNull(), // "woocommerce", "shopify", "stripe"
+  isEnabled: boolean("is_enabled").default(false),
+  apiKey: varchar("api_key"),
+  apiSecret: varchar("api_secret"),
+  webhookSecret: varchar("webhook_secret"),
+  storeUrl: varchar("store_url"), // For WooCommerce and Shopify
+  testMode: boolean("test_mode").default(true),
+  config: jsonb("config"), // Additional platform-specific configuration
+  lastSync: timestamp("last_sync"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// E-commerce orders table
+export const ecommerceOrders = pgTable("ecommerce_orders", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  integrationId: varchar("integration_id").notNull().references(() => ecommerceIntegrations.id),
+  externalOrderId: varchar("external_order_id").notNull(), // Order ID from the e-commerce platform
+  externalCustomerId: varchar("external_customer_id"),
+  customerEmail: varchar("customer_email").notNull(),
+  customerName: varchar("customer_name"),
+  status: varchar("status").notNull().default("pending"), // pending, processing, completed, failed, refunded
+  totalAmount: decimal("total_amount", { precision: 10, scale: 2 }),
+  currency: varchar("currency").default("USD"),
+  productIds: jsonb("product_ids"), // Array of our product IDs that were purchased
+  licenseIds: jsonb("license_ids"), // Array of generated license IDs
+  orderData: jsonb("order_data"), // Full order data from the platform
+  processedAt: timestamp("processed_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Product mappings for e-commerce platforms
+export const productMappings = pgTable("product_mappings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  productId: varchar("product_id").notNull().references(() => products.id),
+  integrationId: varchar("integration_id").notNull().references(() => ecommerceIntegrations.id),
+  externalProductId: varchar("external_product_id").notNull(), // Product ID on the e-commerce platform
+  externalVariantId: varchar("external_variant_id"), // For platforms with product variants
+  licenseTypeId: varchar("license_type_id").references(() => licenseTypes.id),
+  autoGenerateLicense: boolean("auto_generate_license").default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 // Relations
 export const productsRelations = relations(products, ({ many }) => ({
   licenses: many(licenses),
@@ -145,6 +193,33 @@ export const licenseActivationsRelations = relations(licenseActivations, ({ one 
   license: one(licenses, {
     fields: [licenseActivations.licenseId],
     references: [licenses.id],
+  }),
+}));
+
+export const ecommerceIntegrationsRelations = relations(ecommerceIntegrations, ({ many }) => ({
+  orders: many(ecommerceOrders),
+  productMappings: many(productMappings),
+}));
+
+export const ecommerceOrdersRelations = relations(ecommerceOrders, ({ one }) => ({
+  integration: one(ecommerceIntegrations, {
+    fields: [ecommerceOrders.integrationId],
+    references: [ecommerceIntegrations.id],
+  }),
+}));
+
+export const productMappingsRelations = relations(productMappings, ({ one }) => ({
+  product: one(products, {
+    fields: [productMappings.productId],
+    references: [products.id],
+  }),
+  integration: one(ecommerceIntegrations, {
+    fields: [productMappings.integrationId],
+    references: [ecommerceIntegrations.id],
+  }),
+  licenseType: one(licenseTypes, {
+    fields: [productMappings.licenseTypeId],
+    references: [licenseTypes.id],
   }),
 }));
 
@@ -193,6 +268,23 @@ export const insertActivityLogSchema = createInsertSchema(activityLogs).omit({
   createdAt: true,
 });
 
+export const insertEcommerceIntegrationSchema = createInsertSchema(ecommerceIntegrations).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertEcommerceOrderSchema = createInsertSchema(ecommerceOrders).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertProductMappingSchema = createInsertSchema(productMappings).omit({
+  id: true,
+  createdAt: true,
+});
+
 // Types
 export type UpsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
@@ -210,3 +302,9 @@ export type InsertEmailTemplate = z.infer<typeof insertEmailTemplateSchema>;
 export type EmailTemplate = typeof emailTemplates.$inferSelect;
 export type InsertActivityLog = z.infer<typeof insertActivityLogSchema>;
 export type ActivityLog = typeof activityLogs.$inferSelect;
+export type InsertEcommerceIntegration = z.infer<typeof insertEcommerceIntegrationSchema>;
+export type EcommerceIntegration = typeof ecommerceIntegrations.$inferSelect;
+export type InsertEcommerceOrder = z.infer<typeof insertEcommerceOrderSchema>;
+export type EcommerceOrder = typeof ecommerceOrders.$inferSelect;
+export type InsertProductMapping = z.infer<typeof insertProductMappingSchema>;
+export type ProductMapping = typeof productMappings.$inferSelect;

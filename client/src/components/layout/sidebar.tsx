@@ -10,6 +10,7 @@ import {
   Mail, 
   Download, 
   Settings,
+  ShoppingCart,
   HelpCircle
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -21,6 +22,7 @@ const navigation = [
   { name: "Customers", href: "/customers", icon: Users, count: "156" },
   { name: "Reports", href: "/reports", icon: BarChart3, count: null },
   { name: "Email Templates", href: "/email-templates", icon: Mail, count: null },
+  { name: "Integrations", href: "/integrations", icon: ShoppingCart, count: null },
   { name: "Updates", href: "/updates", icon: Download, count: null },
   { name: "Settings", href: "/settings", icon: Settings, count: null },
 ];

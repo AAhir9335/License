@@ -12,6 +12,7 @@ import Products from "@/pages/products";
 import Customers from "@/pages/customers";
 import Reports from "@/pages/reports";
 import EmailTemplates from "@/pages/email-templates";
+import Integrations from "@/pages/integrations";
 import Updates from "@/pages/updates";
 import Settings from "@/pages/settings";
 
@@ -30,6 +31,7 @@ function Router() {
           <Route path="/customers" component={Customers} />
           <Route path="/reports" component={Reports} />
           <Route path="/email-templates" component={EmailTemplates} />
+          <Route path="/integrations" component={Integrations} />
           <Route path="/updates" component={Updates} />
           <Route path="/settings" component={Settings} />
         </>
